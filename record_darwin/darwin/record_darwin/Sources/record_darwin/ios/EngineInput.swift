@@ -45,12 +45,6 @@ final class EngineInput: CaptureInput {
 
       // A tap on this format would crash the app.
       guard format.sampleRate > 0, format.channelCount > 0 else { throw RecorderError.noInputDevice }
-      // With voice processing, the input rate can differ from the session rate.
-      guard usesVoiceProcessing || matchesSession(format) else {
-        throw RecorderError.startFailed(
-          "Input rate \(format.sampleRate) Hz does not match session rate \(AVAudioSession.sharedInstance().sampleRate) Hz"
-        )
-      }
 
       engine.inputNode.installTap(
         onBus: bus,
