@@ -13,8 +13,6 @@ final class EngineInput: CaptureInput {
   private let m_observer: NSObjectProtocol
 
   private static let bus = 0
-  private static let settleTries = 10
-  private static let settleWait: useconds_t = 25_000
 
   // A new engine, tapped. See OpenInput.
   // onChange comes when the engine's configuration changes.
@@ -32,12 +30,13 @@ final class EngineInput: CaptureInput {
       if usesVoiceProcessing { try setVoiceProcessing(true, autoGain: config.autoGain, on: engine) }
 
       var format = engine.inputNode.inputFormat(forBus: bus)
-      // Right after a session change, a new engine can still see the old hardware rate.
-      // It keeps the rate it read first, so we wait a little and take a new one.
+      // Right after a session change, a new engine can still see the old hardware rate, and keeps it.
+      // So we take a new one, 25 ms apart, up to 10 times, then tap as before.
+      // Not with voice processing: there the input rate can differ from the session rate.
       var tries = 0
-      while format.sampleRate > 0, !usesVoiceProcessing, !matchesSession(format), tries < settleTries {
+      while format.sampleRate > 0, !usesVoiceProcessing, !matchesSession(format), tries < 10 {
         shutDown(engine, usesVoiceProcessing: false)
-        usleep(settleWait)
+        usleep(25_000)
         engine = AVAudioEngine()
         format = engine.inputNode.inputFormat(forBus: bus)
         tries += 1
