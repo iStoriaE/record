@@ -13,6 +13,8 @@ final class EngineInput: CaptureInput {
   private let m_observer: NSObjectProtocol
 
   private static let bus = 0
+  private static let settleTries = 10
+  private static let settleWait: useconds_t = 25_000
 
   // A new engine, tapped. See OpenInput.
   // onChange comes when the engine's configuration changes.
@@ -22,16 +24,33 @@ final class EngineInput: CaptureInput {
     onBuffer: @escaping (AVAudioPCMBuffer) -> Void,
     onChange: @escaping () -> Void
   ) throws -> EngineInput {
-    let engine = AVAudioEngine()
+    var engine = AVAudioEngine()
     let usesVoiceProcessing = config.usesVoiceProcessing
 
     do {
       // A new engine starts with voice processing off.
       if usesVoiceProcessing { try setVoiceProcessing(true, autoGain: config.autoGain, on: engine) }
 
-      let format = engine.inputNode.inputFormat(forBus: bus)
+      var format = engine.inputNode.inputFormat(forBus: bus)
+      // Right after a session change, a new engine can still see the old hardware rate.
+      // It keeps the rate it read first, so we wait a little and take a new one.
+      var tries = 0
+      while format.sampleRate > 0, !usesVoiceProcessing, !matchesSession(format), tries < settleTries {
+        shutDown(engine, usesVoiceProcessing: false)
+        usleep(settleWait)
+        engine = AVAudioEngine()
+        format = engine.inputNode.inputFormat(forBus: bus)
+        tries += 1
+      }
+
       // A tap on this format would crash the app.
       guard format.sampleRate > 0, format.channelCount > 0 else { throw RecorderError.noInputDevice }
+      // With voice processing, the input rate can differ from the session rate.
+      guard usesVoiceProcessing || matchesSession(format) else {
+        throw RecorderError.startFailed(
+          "Input rate \(format.sampleRate) Hz does not match session rate \(AVAudioSession.sharedInstance().sampleRate) Hz"
+        )
+      }
 
       engine.inputNode.installTap(
         onBus: bus,
@@ -104,6 +123,10 @@ final class EngineInput: CaptureInput {
     // Voice processing can only change on a stopped engine.
     if usesVoiceProcessing { try? setVoiceProcessing(false, autoGain: false, on: engine) }
     keepAlive(engine)
+  }
+
+  private static func matchesSession(_ format: AVAudioFormat) -> Bool {
+    abs(format.sampleRate - AVAudioSession.sharedInstance().sampleRate) < 1
   }
 
   private static let closedEngines = DispatchQueue(label: "com.record.closedEngines")
